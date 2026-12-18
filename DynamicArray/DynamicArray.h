@@ -118,6 +118,7 @@ class Array final
 				throw out_of_range("Array index out of range");
 			}
 
+			// перед grow создаётся копия на случай если элемент освобождается во время grow
 			T value_copy(value);
 
 			if (size_ == capacity_)
@@ -125,6 +126,7 @@ class Array final
 				Grow();
 			}
 
+			// сдвиг вправо с конца чтобы элементы не перезаписывались
 			for (int i = size_; i > index; --i)
 			{
 				MoveOrCopy(data_ + i, data_[i - 1]);
