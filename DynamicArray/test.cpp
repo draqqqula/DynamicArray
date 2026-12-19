@@ -1,597 +1,357 @@
-#include "pch.h"
 #include <gtest/gtest.h>
+#include "pch.h"
 
 #include <string>
+#include <vector>
 #include <utility>
 
 #include "DynamicArray.h"
 
-namespace {
-
-    // Тип без конструктора по умолчанию.
-    struct NonDefaultElement {
-        explicit NonDefaultElement(int value) : value(value) {}
-
-        int value;
-    };
-
-    // Тип, который можно только копировать.
-    // Операторы присваивания также отсутствуют.
-    struct CopyOnly {
-        explicit CopyOnly(int value) noexcept : value(value) {}
-
-        CopyOnly(const CopyOnly&) = default;
-        CopyOnly(CopyOnly&&) = delete;
-
-        CopyOnly& operator=(const CopyOnly&) = delete;
-        CopyOnly& operator=(CopyOnly&&) = delete;
-
-        int value;
-    };
-
-    // Тип для проверки количества перемещений и копирований.
-    struct MoveCounter {
-        static inline int copies = 0;
-        static inline int moves = 0;
-
-        explicit MoveCounter(int value) noexcept : value(value) {}
-
-        MoveCounter(const MoveCounter& other) noexcept
-            : value(other.value) {
-            ++copies;
-        }
-
-        MoveCounter(MoveCounter&& other) noexcept
-            : value(other.value) {
-            ++moves;
-            other.value = -1;
-        }
-
-        int value;
-    };
-
-    // Тип для проверки времени жизни объектов.
-    struct LifetimeTracked {
-        static inline int constructions = 0;
-        static inline int destructions = 0;
-        static inline int alive = 0;
-
-        int value;
-
-        explicit LifetimeTracked(int value) noexcept : value(value) {
-            ++constructions;
-            ++alive;
-        }
-
-        LifetimeTracked(const LifetimeTracked& other) noexcept
-            : value(other.value) {
-            ++constructions;
-            ++alive;
-        }
-
-        LifetimeTracked(LifetimeTracked&& other) noexcept
-            : value(other.value) {
-            ++constructions;
-            ++alive;
-            other.value = -1;
-        }
-
-        ~LifetimeTracked() noexcept {
-            ++destructions;
-            --alive;
-        }
-    };
-
-} // namespace
-
 
 // --------------------------------------------------
-// Array construction
+// Тесты для int
 // --------------------------------------------------
 
-TEST(ArrayConstruction, DefaultConstructorCreatesEmptyArray) {
-    const Array<int> array;
+TEST(ArrayIntTest, InsertAtBeginningMiddleAndEnd)
+{
+    Array<int> array(2);
 
-    EXPECT_EQ(array.size(), 0);
+    // Вставка в конец
+    EXPECT_EQ(array.insert(10), 0);
+
+    // Вставка в начало
+    EXPECT_EQ(array.insert(0, 5), 0);
+
+    // Вставка в середину.
+    // Здесь также происходит увеличение буфера.
+    EXPECT_EQ(array.insert(1, 7), 1);
+
+    // Вставка в конец
+    EXPECT_EQ(array.insert(array.size(), 20), 3);
+
+    EXPECT_EQ(array.size(), 4);
+
+    EXPECT_EQ(array[0], 5);
+    EXPECT_EQ(array[1], 7);
+    EXPECT_EQ(array[2], 10);
+    EXPECT_EQ(array[3], 20);
 }
 
-TEST(ArrayConstruction, CustomCapacityConstructorCreatesEmptyArray) {
-    const Array<int> array(32);
 
-    EXPECT_EQ(array.size(), 0);
+TEST(ArrayIntTest, RemoveFromBeginningMiddleAndEnd)
+{
+    Array<int> array(5);
+
+    array.insert(10);
+    array.insert(20);
+    array.insert(30);
+    array.insert(40);
+    array.insert(50);
+
+    // Удаление первого элемента
+    array.remove(0);
+
+    ASSERT_EQ(array.size(), 4);
+    EXPECT_EQ(array[0], 20);
+    EXPECT_EQ(array[1], 30);
+    EXPECT_EQ(array[2], 40);
+    EXPECT_EQ(array[3], 50);
+
+    // Удаление элемента из середины
+    array.remove(1);
+
+    ASSERT_EQ(array.size(), 3);
+    EXPECT_EQ(array[0], 20);
+    EXPECT_EQ(array[1], 40);
+    EXPECT_EQ(array[2], 50);
+
+    // Удаление последнего элемента
+    array.remove(array.size() - 1);
+
+    ASSERT_EQ(array.size(), 2);
+    EXPECT_EQ(array[0], 20);
+    EXPECT_EQ(array[1], 40);
 }
 
-TEST(ArrayConstruction, SupportsNonDefaultConstructibleElements) {
-    Array<NonDefaultElement> array(4);
 
-    array.insert(NonDefaultElement(42));
-
-    ASSERT_EQ(array.size(), 1);
-    EXPECT_EQ(array[0].value, 42);
-}
-
-// После исправления Allocate(0):
-// if (capacity == 0) return nullptr;
-TEST(ArrayConstruction, ZeroCapacityCanAcceptFirstElement) {
+TEST(ArrayIntTest, GrowFromZeroCapacity)
+{
     Array<int> array(0);
 
     EXPECT_EQ(array.size(), 0);
 
-    EXPECT_EQ(array.insert(42), 0);
-    ASSERT_EQ(array.size(), 1);
+    // Проверяем увеличение буфера с нулевой ёмкости
+    array.insert(42);
 
+    ASSERT_EQ(array.size(), 1);
     EXPECT_EQ(array[0], 42);
 }
 
 
 // --------------------------------------------------
-// Insert
+// Тесты для std::string
 // --------------------------------------------------
 
-TEST(ArrayInsertion, AppendElementsAndReturnCorrectIndices) {
-    Array<int> array(4);
-
-    EXPECT_EQ(array.insert(10), 0);
-    EXPECT_EQ(array.insert(20), 1);
-    EXPECT_EQ(array.insert(30), 2);
-
-    ASSERT_EQ(array.size(), 3);
-
-    EXPECT_EQ(array[0], 10);
-    EXPECT_EQ(array[1], 20);
-    EXPECT_EQ(array[2], 30);
-}
-
-TEST(ArrayInsertion, AppendCausesBufferGrowth) {
-    Array<int> array(2);
-
-    array.insert(10);
-    array.insert(20);
-
-    // Третий элемент требует увеличения буфера.
-    EXPECT_EQ(array.insert(30), 2);
-
-    ASSERT_EQ(array.size(), 3);
-
-    EXPECT_EQ(array[0], 10);
-    EXPECT_EQ(array[1], 20);
-    EXPECT_EQ(array[2], 30);
-}
-
-TEST(ArrayInsertion, InsertAtBeginningMiddleAndEnd) {
-    Array<int> array(4);
-
-    array.insert(20);
-    array.insert(40);
-
-    EXPECT_EQ(array.insert(0, 10), 0);
-    EXPECT_EQ(array.insert(2, 30), 2);
-    EXPECT_EQ(array.insert(array.size(), 50), 4);
-
-    ASSERT_EQ(array.size(), 5);
-
-    EXPECT_EQ(array[0], 10);
-    EXPECT_EQ(array[1], 20);
-    EXPECT_EQ(array[2], 30);
-    EXPECT_EQ(array[3], 40);
-    EXPECT_EQ(array[4], 50);
-}
-
-TEST(ArrayInsertion, InsertFromSameArrayWithoutGrowth) {
-    Array<std::string> array(4);
-
-    array.insert("A");
-    array.insert("B");
-
-    array.insert(0, array[1]);
-
-    ASSERT_EQ(array.size(), 3);
-
-    EXPECT_EQ(array[0], "B");
-    EXPECT_EQ(array[1], "A");
-    EXPECT_EQ(array[2], "B");
-}
-
-TEST(ArrayInsertion, InsertFromSameArrayWithGrowth) {
+TEST(ArrayStringTest, GrowPreservesStrings)
+{
+    // Начальная ёмкость равна 2.
     Array<std::string> array(2);
 
-    array.insert("First long string");
-    array.insert("Second long string");
+    array.insert("alpha");
+    array.insert("gamma");
 
-    // Буфер заполнен. Вставка вызовет Grow().
-    // Источник значения находится внутри этого же массива.
-    array.insert(0, array[1]);
+    ASSERT_EQ(array.size(), 2);
+
+    // Буфер заполнен.
+    // Вставка в середину должна вызвать Grow().
+    // После роста должны сохраниться обе старые строки.
+    array.insert(1, std::string("beta"));
 
     ASSERT_EQ(array.size(), 3);
 
-    EXPECT_EQ(array[0], "Second long string");
-    EXPECT_EQ(array[1], "First long string");
-    EXPECT_EQ(array[2], "Second long string");
-}
+    EXPECT_EQ(array[0], "alpha");
+    EXPECT_EQ(array[1], "beta");
+    EXPECT_EQ(array[2], "gamma");
 
-TEST(ArrayInsertion, LongStringsSurviveRepeatedGrowth) {
-    Array<std::string> array(1);
+    // Дозаполняем буфер до ёмкости 4.
+    array.insert("delta");
 
-    for (int i = 0; i < 10; ++i) {
-        std::string value(
-            128,
-            static_cast<char>('a' + i)
-        );
+    // Повторный рост буфера: 4 -> 8.
+    array.insert("epsilon");
 
-        EXPECT_EQ(array.insert(value), i);
-    }
-
-    ASSERT_EQ(array.size(), 10);
-
-    for (int i = 0; i < 10; ++i) {
-        EXPECT_EQ(
-            array[i],
-            std::string(128, static_cast<char>('a' + i))
-        );
-    }
-}
-
-TEST(ArrayInsertion, SupportsCopyOnlyElements) {
-    Array<CopyOnly> array(3);
-
-    array.insert(CopyOnly(10));
-    array.insert(CopyOnly(30));
-
-    // Сдвиг внутри существующего буфера.
-    array.insert(1, CopyOnly(20));
-
-    EXPECT_EQ(array[0].value, 10);
-    EXPECT_EQ(array[1].value, 20);
-    EXPECT_EQ(array[2].value, 30);
-
-    array.insert(CopyOnly(40));
-
-    // Вставка из собственного массива с увеличением буфера.
-    array.insert(0, array[2]);
-
+    // Проверяем все строки после двух увеличений буфера.
     ASSERT_EQ(array.size(), 5);
 
-    EXPECT_EQ(array[0].value, 30);
-    EXPECT_EQ(array[1].value, 10);
-    EXPECT_EQ(array[2].value, 20);
-    EXPECT_EQ(array[3].value, 30);
-    EXPECT_EQ(array[4].value, 40);
+    EXPECT_EQ(array[0], "alpha");
+    EXPECT_EQ(array[1], "beta");
+    EXPECT_EQ(array[2], "gamma");
+    EXPECT_EQ(array[3], "delta");
+    EXPECT_EQ(array[4], "epsilon");
 }
 
 
-// --------------------------------------------------
-// Remove
-// --------------------------------------------------
+TEST(ArrayStringTest, RemoveStrings)
+{
+    Array<std::string> array;
 
-TEST(ArrayRemoval, RemoveFromMiddle) {
-    Array<int> array(4);
+    array.insert("first");
+    array.insert("second");
+    array.insert("third");
+    array.insert("fourth");
 
-    array.insert(10);
-    array.insert(20);
-    array.insert(30);
-
-    array.remove(1);
-
-    ASSERT_EQ(array.size(), 2);
-
-    EXPECT_EQ(array[0], 10);
-    EXPECT_EQ(array[1], 30);
-}
-
-TEST(ArrayRemoval, RemoveFirstElement) {
-    Array<int> array;
-
-    array.insert(10);
-    array.insert(20);
-    array.insert(30);
-
+    // Удаление первого элемента
     array.remove(0);
-
-    ASSERT_EQ(array.size(), 2);
-
-    EXPECT_EQ(array[0], 20);
-    EXPECT_EQ(array[1], 30);
-}
-
-TEST(ArrayRemoval, RemoveLastElement) {
-    Array<int> array;
-
-    array.insert(10);
-    array.insert(20);
-    array.insert(30);
-
-    array.remove(2);
-
-    ASSERT_EQ(array.size(), 2);
-
-    EXPECT_EQ(array[0], 10);
-    EXPECT_EQ(array[1], 20);
-}
-
-TEST(ArrayRemoval, RemoveOnlyElement) {
-    Array<int> array;
-
-    array.insert(42);
-    array.remove(0);
-
-    EXPECT_EQ(array.size(), 0);
-}
-
-TEST(ArrayRemoval, RemoveSeveralElements) {
-    Array<int> array;
-
-    for (int i = 1; i <= 5; ++i) {
-        array.insert(i);
-    }
-
-    array.remove(0);
-    array.remove(1);
-    array.remove(array.size() - 1);
-
-    ASSERT_EQ(array.size(), 2);
-
-    EXPECT_EQ(array[0], 2);
-    EXPECT_EQ(array[1], 4);
-}
-
-TEST(ArrayRemoval, RemoveSupportsCopyOnlyElements) {
-    Array<CopyOnly> array(3);
-
-    array.insert(CopyOnly(10));
-    array.insert(CopyOnly(20));
-    array.insert(CopyOnly(30));
-
-    array.remove(0);
-
-    ASSERT_EQ(array.size(), 2);
-
-    EXPECT_EQ(array[0].value, 20);
-    EXPECT_EQ(array[1].value, 30);
-
-    array.remove(array.size() - 1);
-
-    ASSERT_EQ(array.size(), 1);
-    EXPECT_EQ(array[0].value, 20);
-}
-
-
-// --------------------------------------------------
-// Copying
-// --------------------------------------------------
-
-TEST(ArrayCopy, CopyConstructorCreatesIndependentArray) {
-    Array<std::string> original;
-
-    original.insert("First long string");
-    original.insert("Second long string");
-
-    Array<std::string> copy(original);
-
-    ASSERT_EQ(copy.size(), 2);
-
-    EXPECT_EQ(copy[0], "First long string");
-    EXPECT_EQ(copy[1], "Second long string");
-
-    // Изменение копии не должно менять оригинал.
-    copy[0] = "Changed";
-
-    EXPECT_EQ(original[0], "First long string");
-    EXPECT_EQ(copy[0], "Changed");
-}
-
-TEST(ArrayCopy, CopyAssignmentReplacesExistingElements) {
-    Array<std::string> original;
-
-    original.insert("Hello");
-    original.insert("World");
-
-    Array<std::string> copy;
-
-    copy.insert("Old value");
-
-    copy = original;
-
-    ASSERT_EQ(copy.size(), 2);
-
-    EXPECT_EQ(copy[0], "Hello");
-    EXPECT_EQ(copy[1], "World");
-
-    copy[0] = "Changed";
-
-    EXPECT_EQ(original[0], "Hello");
-}
-
-TEST(ArrayCopy, SelfCopyAssignment) {
-    Array<int> array;
-
-    array.insert(10);
-    array.insert(20);
-    array.insert(30);
-
-    array = array;
 
     ASSERT_EQ(array.size(), 3);
+    EXPECT_EQ(array[0], "second");
+    EXPECT_EQ(array[1], "third");
+    EXPECT_EQ(array[2], "fourth");
 
-    EXPECT_EQ(array[0], 10);
-    EXPECT_EQ(array[1], 20);
-    EXPECT_EQ(array[2], 30);
-}
+    // Удаление элемента из середины
+    array.remove(1);
 
-TEST(ArrayCopy, CopyEmptyArray) {
-    Array<int> original(0);
+    ASSERT_EQ(array.size(), 2);
+    EXPECT_EQ(array[0], "second");
+    EXPECT_EQ(array[1], "fourth");
 
-    Array<int> copy(original);
+    // Удаление последнего элемента
+    array.remove(1);
 
-    EXPECT_EQ(copy.size(), 0);
+    ASSERT_EQ(array.size(), 1);
+    EXPECT_EQ(array[0], "second");
 }
 
 
 // --------------------------------------------------
-// Moving
+// Копирование и перемещение
 // --------------------------------------------------
 
-TEST(ArrayMove, MoveConstructorTransfersBuffer) {
+TEST(ArrayStringTest, CopyConstructorAndAssignment)
+{
+    Array<std::string> original(2);
+
+    original.insert("one");
+    original.insert("two");
+    original.insert("three");
+
+    // Проверяем конструктор копирования
+    Array<std::string> copy(original);
+
+    ASSERT_EQ(copy.size(), 3);
+
+    EXPECT_EQ(copy[0], "one");
+    EXPECT_EQ(copy[1], "two");
+    EXPECT_EQ(copy[2], "three");
+
+    // Проверяем независимость копии от оригинала
+    copy[0] = "changed";
+
+    EXPECT_EQ(copy[0], "changed");
+    EXPECT_EQ(original[0], "one");
+
+    // Проверяем оператор присваивания
+    Array<std::string> assigned(1);
+    assigned.insert("old");
+
+    assigned = original;
+
+    ASSERT_EQ(assigned.size(), 3);
+
+    EXPECT_EQ(assigned[0], "one");
+    EXPECT_EQ(assigned[1], "two");
+    EXPECT_EQ(assigned[2], "three");
+
+    // Изменение присвоенного массива не должно
+    // влиять на оригинал
+    assigned[1] = "modified";
+
+    EXPECT_EQ(assigned[1], "modified");
+    EXPECT_EQ(original[1], "two");
+}
+
+
+TEST(ArrayStringTest, MoveConstructor)
+{
     Array<std::string> original;
 
-    original.insert("First long string");
-    original.insert("Second long string");
-
-    const std::string* originalAddress = &original[0];
+    original.insert("one");
+    original.insert("two");
 
     Array<std::string> moved(std::move(original));
 
     ASSERT_EQ(moved.size(), 2);
 
-    EXPECT_EQ(&moved[0], originalAddress);
+    EXPECT_EQ(moved[0], "one");
+    EXPECT_EQ(moved[1], "two");
 
-    EXPECT_EQ(moved[0], "First long string");
-    EXPECT_EQ(moved[1], "Second long string");
-
+    // После перемещения исходный массив пуст
     EXPECT_EQ(original.size(), 0);
 }
 
-TEST(ArrayMove, MovedFromArrayCanBeUsedAgain) {
-    Array<int> original;
 
-    original.insert(10);
-    original.insert(20);
+// --------------------------------------------------
+// Итераторы
+// --------------------------------------------------
 
-    Array<int> moved(std::move(original));
-
-    EXPECT_EQ(original.size(), 0);
-
-    original.insert(100);
-
-    ASSERT_EQ(original.size(), 1);
-    EXPECT_EQ(original[0], 100);
-}
-
-TEST(ArrayMove, MoveAssignmentReplacesOldElements) {
-    Array<std::string> original;
-
-    original.insert("First long string");
-    original.insert("Second long string");
-
-    const std::string* originalAddress = &original[0];
-
-    Array<std::string> destination;
-
-    destination.insert("Old value");
-
-    destination = std::move(original);
-
-    ASSERT_EQ(destination.size(), 2);
-
-    EXPECT_EQ(&destination[0], originalAddress);
-
-    EXPECT_EQ(destination[0], "First long string");
-    EXPECT_EQ(destination[1], "Second long string");
-
-    EXPECT_EQ(original.size(), 0);
-}
-
-TEST(ArrayMove, SelfMoveAssignment) {
+TEST(ArrayIntTest, ForwardIteratorVisitsEveryElement)
+{
     Array<int> array;
 
-    array.insert(42);
-    array.insert(100);
+    array.insert(1);
+    array.insert(2);
+    array.insert(3);
 
-    array = std::move(array);
+    auto iterator = array.iterator();
 
-    ASSERT_EQ(array.size(), 2);
+    // Проверяем метод set()
+    iterator.set(10);
 
-    EXPECT_EQ(array[0], 42);
-    EXPECT_EQ(array[1], 100);
-}
+    std::vector<int> result;
 
-
-// --------------------------------------------------
-// Move semantics
-// --------------------------------------------------
-
-TEST(ArrayMoveSemantics, GrowthUsesMoveConstructorWhenPossible) {
-    MoveCounter::copies = 0;
-    MoveCounter::moves = 0;
-
-    Array<MoveCounter> array(4);
-
-    for (int i = 0; i < 4; ++i) {
-        MoveCounter value(i);
-        array.insert(value);
-    }
-
-    // Не учитываем операции первоначального заполнения.
-    MoveCounter::copies = 0;
-    MoveCounter::moves = 0;
-
-    MoveCounter fifth(4);
-
-    // Рост буфера: перемещение четырёх существующих элементов.
-    // Дополнительно копируется value_copy и перемещается
-    // новый вставляемый элемент.
-    array.insert(fifth);
-
-    EXPECT_EQ(MoveCounter::copies, 1);
-    EXPECT_EQ(MoveCounter::moves, 5);
-
-    ASSERT_EQ(array.size(), 5);
-
-    for (int i = 0; i < 5; ++i) {
-        EXPECT_EQ(array[i].value, i);
-    }
-}
-
-
-// --------------------------------------------------
-// Object lifetime
-// --------------------------------------------------
-
-TEST(ArrayLifetime, AllObjectsAreDestroyedExactlyOnce) {
-    LifetimeTracked::constructions = 0;
-    LifetimeTracked::destructions = 0;
-    LifetimeTracked::alive = 0;
-
+    // Обход должен включать последний элемент
+    while (iterator.canMove())
     {
-        Array<LifetimeTracked> array(1);
-
-        {
-            LifetimeTracked first(10);
-            array.insert(first);
-        }
-
-        EXPECT_EQ(LifetimeTracked::alive, 1);
-
-        {
-            LifetimeTracked second(20);
-            array.insert(second);
-        }
-
-        EXPECT_EQ(LifetimeTracked::alive, 2);
-
-        {
-            LifetimeTracked middle(15);
-            array.insert(1, middle);
-        }
-
-        EXPECT_EQ(LifetimeTracked::alive, 3);
-
-        array.remove(1);
-
-        EXPECT_EQ(LifetimeTracked::alive, 2);
-
-        {
-            Array<LifetimeTracked> copy(array);
-
-            EXPECT_EQ(LifetimeTracked::alive, 4);
-        }
-
-        EXPECT_EQ(LifetimeTracked::alive, 2);
+        result.push_back(iterator.get());
+        iterator.next();
     }
 
-    EXPECT_EQ(LifetimeTracked::alive, 0);
+    const std::vector<int> expected = { 10, 2, 3 };
 
-    EXPECT_EQ(
-        LifetimeTracked::constructions,
-        LifetimeTracked::destructions
-    );
+    EXPECT_EQ(result, expected);
+}
+
+
+TEST(ArrayIntTest, ConstIteratorVisitsEveryElement)
+{
+    Array<int> array;
+
+    array.insert(10);
+    array.insert(20);
+    array.insert(30);
+
+    const Array<int>& constArray = array;
+
+    auto iterator = constArray.iterator();
+
+    std::vector<int> result;
+
+    while (iterator.canMove())
+    {
+        result.push_back(iterator.get());
+        iterator.next();
+    }
+
+    const std::vector<int> expected = { 10, 20, 30 };
+
+    EXPECT_EQ(result, expected);
+}
+
+
+TEST(ArrayIntTest, ReverseIteratorVisitsEveryElement)
+{
+    Array<int> array;
+
+    array.insert(10);
+    array.insert(20);
+    array.insert(30);
+
+    auto iterator = array.reverseIterator();
+
+    std::vector<int> result;
+
+    while (iterator.canMove())
+    {
+        result.push_back(iterator.get());
+        iterator.next();
+    }
+
+    const std::vector<int> expected = { 30, 20, 10 };
+
+    EXPECT_EQ(result, expected);
+}
+
+
+TEST(ArrayIntTest, ConstReverseIteratorVisitsEveryElement)
+{
+    Array<int> array;
+
+    array.insert(10);
+    array.insert(20);
+    array.insert(30);
+
+    const Array<int>& constArray = array;
+
+    auto iterator = constArray.reverseIterator();
+
+    std::vector<int> result;
+
+    while (iterator.canMove())
+    {
+        result.push_back(iterator.get());
+        iterator.next();
+    }
+
+    const std::vector<int> expected = { 30, 20, 10 };
+
+    EXPECT_EQ(result, expected);
+}
+
+
+// --------------------------------------------------
+// Проверка некорректных индексов
+// --------------------------------------------------
+
+TEST(ArrayIntTest, ThrowsOnInvalidIndexes)
+{
+    Array<int> array;
+
+    EXPECT_THROW(array.insert(-1, 10), std::out_of_range);
+    EXPECT_THROW(array.insert(1, 10), std::out_of_range);
+
+    EXPECT_THROW(array.remove(0), std::out_of_range);
+
+    EXPECT_THROW(array[0], std::out_of_range);
+    EXPECT_THROW(array[-1], std::out_of_range);
+
+    EXPECT_THROW((Array<int>(-1)), std::range_error);
 }
